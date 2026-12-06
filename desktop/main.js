@@ -238,27 +238,57 @@ ipcMain.handle('tt:context', async () => {
 // non-focusable window pinned to the bottom-right of the screen, so the user
 // sees each capture even when the main app is minimized or hidden (Upwork-style).
 // ---------------------------------------------------------------------
+// Toast strings: English, or Spanish when Windows is in Spanish.
+const ES = () => { try { return /^es/i.test(app.getLocale()); } catch { return false; } };
+const TT = (en, es) => (ES() ? es : en);
+
+// X (top-right) closes the toast before its timer; Delete (only once the page
+// confirmed the upload and sent the row id) asks the page to delete that shot.
+// Hovering the card pauses the timer so the buttons can be reached.
 const TOAST_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
   html,body{margin:0;background:transparent;overflow:hidden;
     font-family:'Segoe UI',system-ui,-apple-system,sans-serif;-webkit-user-select:none;cursor:default}
-  .card{display:flex;gap:10px;align-items:center;margin:8px;padding:10px;border-radius:12px;
+  .card{position:relative;display:flex;gap:10px;align-items:center;margin:8px;padding:10px 30px 10px 10px;border-radius:12px;
     background:#171e2e;border:1px solid #2a3556;box-shadow:0 10px 30px rgba(0,0,0,.55);color:#e7ecf7}
   img{width:96px;height:60px;object-fit:cover;border-radius:8px;background:#000;flex:0 0 auto}
   .t{font-size:13.5px;font-weight:700}
   .s{font-size:12px;color:#93a0bd;margin-top:2px}
+  .x{position:absolute;top:4px;right:4px;width:22px;height:22px;border:0;border-radius:6px;background:transparent;
+    color:#93a0bd;font-size:15px;line-height:22px;padding:0;cursor:pointer}
+  .x:hover{background:#2a3556;color:#fff}
+  .del{margin-top:6px;border:1px solid #7a2d3a;background:#3a1720;color:#ffb4c0;border-radius:6px;
+    font:600 11.5px 'Segoe UI',system-ui,sans-serif;padding:3px 10px;cursor:pointer}
+  .del:hover{background:#5a1f2c;color:#fff}
+  .del[disabled]{opacity:.6;cursor:default}
 </style></head><body>
-  <div class="card"><img id="img" alt=""/><div><div class="t" id="t"></div><div class="s" id="s"></div></div></div>
-  <script>window.__setToast=function(o){
+  <div class="card" id="card"><img id="img" alt=""/><div><div class="t" id="t"></div><div class="s" id="s"></div>
+    <button class="del" id="del" style="display:none"></button></div>
+    <button class="x" id="x" title="Close" aria-label="Close">✕</button></div>
+  <script>
+    var api=window.ttToast||{close:function(){},del:function(){},hover:function(){}};
+    document.getElementById('x').onclick=function(){api.close();};
+    document.getElementById('del').onclick=function(){this.disabled=true;api.del();};
+    var card=document.getElementById('card');
+    card.onmouseenter=function(){api.hover(true);};
+    card.onmouseleave=function(){api.hover(false);};
+    window.__setToast=function(o){
     var img=document.getElementById('img');
     if(o.dataUrl){img.src=o.dataUrl;img.style.display='';}else{img.removeAttribute('src');img.style.display='none';}
     document.getElementById('t').textContent=(o.icon||'')+' '+(o.title||'');
-    document.getElementById('s').textContent=o.timeText||'';};
+    document.getElementById('s').textContent=o.timeText||'';
+    var d=document.getElementById('del');
+    d.textContent=o.delLabel||'Delete'; d.disabled=!!o.delBusy;
+    d.style.display=o.canDelete?'':'none';
+    document.getElementById('x').title=o.closeLabel||'Close';};
   </script>
 </body></html>`;
 
 let toastWin = null;
 let toastHideTimer = null;
 let lastToast = null; // { dataUrl, timeText } — so a later status update reuses the same image
+let lastShotId = null; // the row the page saved for the shot on screen (Delete targets it)
+let toastHovered = false;
+let toastHideMs = 5000;
 
 function ensureToastWin() {
   if (toastWin && !toastWin.isDestroyed()) return toastWin;
@@ -266,7 +296,7 @@ function ensureToastWin() {
     width: 340, height: 118, show: false, frame: false, transparent: true,
     resizable: false, movable: false, minimizable: false, maximizable: false,
     skipTaskbar: true, focusable: false, alwaysOnTop: true,
-    webPreferences: { nodeIntegration: false, contextIsolation: true },
+    webPreferences: { nodeIntegration: false, contextIsolation: true, preload: path.join(__dirname, 'toast-preload.js') },
   });
   toastWin.setAlwaysOnTop(true, 'screen-saver'); // above normal + fullscreen apps
   try { toastWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (e) { /* platform */ }
@@ -275,41 +305,85 @@ function ensureToastWin() {
   return toastWin;
 }
 
-function showShotToast(dataUrl, timeText, status) {
-  if (dataUrl) lastToast = { dataUrl, timeText };
-  const t = lastToast || { dataUrl: '', timeText };
-  const title = status === 'queued' ? 'Saved offline — will upload'
-    : status === 'error' ? 'Screenshot failed to upload'
-    : 'Screenshot captured';
-  const icon = status === 'error' ? '⚠' : status === 'queued' ? '💾' : '📸';
+function hideToast() {
+  clearTimeout(toastHideTimer); toastHideTimer = null;
+  if (toastWin && !toastWin.isDestroyed()) toastWin.hide();
+}
+
+function armToastTimer(ms) {
+  toastHideMs = ms;
+  clearTimeout(toastHideTimer);
+  if (toastHovered) return; // resumes on mouse leave
+  toastHideTimer = setTimeout(hideToast, ms);
+}
+
+function paintToast(o, hideMs) {
   const win = ensureToastWin();
-  const payload = JSON.stringify({ dataUrl: t.dataUrl, timeText: t.timeText, title, icon });
+  const payload = JSON.stringify({ closeLabel: TT('Close', 'Cerrar'), delLabel: TT('Delete', 'Borrar'), ...o });
   const run = () => { win.webContents.executeJavaScript('window.__setToast(' + payload + ')').catch(() => {}); };
   if (win.webContents.isLoading()) win.webContents.once('did-finish-load', run); else run();
   const { workArea } = screen.getPrimaryDisplay();
   const [w, h] = win.getSize();
   win.setPosition(workArea.x + workArea.width - w - 16, workArea.y + workArea.height - h - 16);
   win.showInactive(); // show WITHOUT stealing focus from the user's current app
-  clearTimeout(toastHideTimer);
-  toastHideTimer = setTimeout(() => { if (toastWin && !toastWin.isDestroyed()) toastWin.hide(); }, 5000);
+  armToastTimer(hideMs);
 }
 
-// Renderer reports the upload outcome so the toast text can update.
-ipcMain.handle('tt:shotStatus', (_evt, status) => { showShotToast(null, lastToast?.timeText, status); return true; });
+function showShotToast(dataUrl, timeText, status) {
+  if (dataUrl) { lastToast = { dataUrl, timeText }; lastShotId = null; }
+  const t = lastToast || { dataUrl: '', timeText };
+  if (status === 'deleted' || status === 'delete-error') {
+    const ok = status === 'deleted';
+    if (ok) { lastShotId = null; lastToast = { dataUrl: '', timeText: t.timeText }; }
+    paintToast({
+      dataUrl: ok ? '' : t.dataUrl, timeText: t.timeText,
+      title: ok ? TT('Screenshot deleted', 'Captura borrada') : TT('Could not delete the screenshot', 'No se pudo borrar la captura'),
+      icon: ok ? '🗑' : '⚠', canDelete: !ok && !!lastShotId,
+    }, ok ? 2500 : 6000);
+    return;
+  }
+  const title = status === 'queued' ? TT('Saved offline — will upload', 'Guardada sin conexión — se subirá')
+    : status === 'error' ? TT('Screenshot failed to upload', 'La captura no se pudo subir')
+    : TT('Screenshot captured', 'Captura tomada');
+  const icon = status === 'error' ? '⚠' : status === 'queued' ? '💾' : '📸';
+  const canDelete = status === 'saved' && !!lastShotId;
+  // With a Delete button the toast stays a bit longer so it can be reached.
+  paintToast({ dataUrl: t.dataUrl, timeText: t.timeText, title, icon, canDelete }, canDelete ? 8000 : 5000);
+}
+
+// Renderer reports the upload outcome so the toast text can update. With
+// 'saved' it also sends { id } — the row Delete would remove (older pages don't,
+// and then no Delete button is shown).
+ipcMain.handle('tt:shotStatus', (_evt, status, info) => {
+  if (status === 'saved' && info && typeof info.id === 'string') lastShotId = info.id;
+  showShotToast(null, lastToast?.timeText, status);
+  return true;
+});
+
+// Buttons on the toast window (toast-preload.js).
+ipcMain.on('tt:toastClose', (evt) => {
+  if (!toastWin || evt.sender !== toastWin.webContents) return;
+  hideToast();
+});
+ipcMain.on('tt:toastDelete', (evt) => {
+  if (!toastWin || evt.sender !== toastWin.webContents) return;
+  if (!lastShotId || !mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('tt:shotDelete', lastShotId);
+  // Keep it up while the page answers ('deleted' / 'delete-error').
+  paintToast({ dataUrl: lastToast?.dataUrl || '', timeText: lastToast?.timeText || '',
+    title: TT('Deleting…', 'Borrando…'), icon: '🗑', canDelete: true, delBusy: true }, 10000);
+});
+ipcMain.on('tt:toastHover', (evt, on) => {
+  if (!toastWin || evt.sender !== toastWin.webContents) return;
+  toastHovered = !!on;
+  if (toastHovered) { clearTimeout(toastHideTimer); toastHideTimer = null; }
+  else armToastTimer(Math.min(toastHideMs, 3000));
+});
 
 // Generic text-only floating toast (no image) — reuses the same on-top window as
 // the screenshot toast so notices are visible even when the app is minimized.
 function showInfoToast(title, subtitle, icon) {
-  const win = ensureToastWin();
-  const payload = JSON.stringify({ dataUrl: '', timeText: subtitle || '', title: title || '', icon: icon || '' });
-  const run = () => { win.webContents.executeJavaScript('window.__setToast(' + payload + ')').catch(() => {}); };
-  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', run); else run();
-  const { workArea } = screen.getPrimaryDisplay();
-  const [w, h] = win.getSize();
-  win.setPosition(workArea.x + workArea.width - w - 16, workArea.y + workArea.height - h - 16);
-  win.showInactive();
-  clearTimeout(toastHideTimer);
-  toastHideTimer = setTimeout(() => { if (toastWin && !toastWin.isDestroyed()) toastWin.hide(); }, 5000);
+  paintToast({ dataUrl: '', timeText: subtitle || '', title: title || '', icon: icon || '', canDelete: false }, 5000);
 }
 
 // ---------------------------------------------------------------------

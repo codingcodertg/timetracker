@@ -44,8 +44,17 @@ contextBridge.exposeInMainWorld('ttDesktop', {
   askStillWorking: (seconds) => ipcRenderer.invoke('tt:askIdle', seconds),
 
   // tell the main process the upload outcome so the floating toast can update
-  // its text ('saved' | 'queued' | 'error')
-  notifyShotStatus: (status) => ipcRenderer.invoke('tt:shotStatus', status),
+  // its text ('saved' | 'queued' | 'error' | 'deleted' | 'delete-error'); with
+  // 'saved', info = { id } of the row so the toast can offer Delete
+  notifyShotStatus: (status, info) => ipcRenderer.invoke('tt:shotStatus', status, info),
+
+  // the toast's Delete button was pressed; cb receives the screenshot row id
+  // the page sent with 'saved'. Returns an unsubscribe function.
+  onShotDelete: (cb) => {
+    const listener = (_evt, id) => cb(id);
+    ipcRenderer.on('tt:shotDelete', listener);
+    return () => ipcRenderer.removeListener('tt:shotDelete', listener);
+  },
 
   // --- auto-update ---
   // subscribe to update progress; cb receives { state, version?, percent?, message? }
