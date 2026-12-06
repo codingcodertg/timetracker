@@ -28,6 +28,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "toast-preload.js",
       "renderer/**/*"
     ],
     "win": {
