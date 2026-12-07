@@ -1,18 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- iFloor app icon (dark): white italic "i", orange italic "F" with a tile floor, on dark navy.
-       Plain shapes (no font). SOURCE of every app icon: run node scripts/icons/genera-iconos.mjs after editing. -->
-  <rect width="512" height="512" rx="112" fill="#0f172a"/>
-  <g id="iF" transform="translate(-10 0) translate(0 256) skewX(-12) translate(0 -256)">
-    <circle cx="164" cy="152" r="34" fill="#ffffff"/>
-    <rect x="134" y="208" width="60" height="184" rx="8" fill="#ffffff"/>
-    <rect x="232" y="120" width="62" height="272" rx="8" fill="#F7941D"/>
-    <rect x="232" y="120" width="172" height="60" rx="8" fill="#F7941D"/>
-    <rect x="232" y="222" width="140" height="56" rx="8" fill="#F7941D"/>
-    <polygon points="302,300 336,300 340.8,340 302,340" fill="#f1f5f9"/>
-    <polygon points="342,300 376,300 385.6,340 346.8,340" fill="#cbd5e1"/>
-    <polygon points="382,300 416,300 430.40000000000003,340 391.6,340" fill="#f1f5f9"/>
-    <polygon points="302,348 341.76,348 347.04,392 302,392" fill="#cbd5e1"/>
-    <polygon points="347.76,348 387.52,348 398.08000000000004,392 353.04,392" fill="#f1f5f9"/>
-    <polygon points="393.52,348 433.28,348 449.12,392 404.08,392" fill="#cbd5e1"/>
+  <!-- iFloor app icon (dark): white italic "i" and orange italic "F" whose stem is cut on a diagonal; a white
+       tiled floor in perspective starts along that cut and runs right. Plain shapes (no font). Everything
+       between the logo markers is reused by scripts/icons/genera-iconos.mjs (run it after editing). -->
+  <rect width="512" height="512" rx="112" fill="#0b1220"/>
+  <!--logo-->
+  <g transform="translate(-4 0) translate(0 256) skewX(-12) translate(0 -256)">
+    <circle cx="168" cy="146" r="35" fill="#ffffff"/>
+    <rect x="136" y="204" width="66" height="200" rx="7" fill="#ffffff"/>
+    <polygon points="245,112 308,112 308,328 238,404 238,119" fill="#F47B20"/>
+    <rect x="238" y="112" width="184" height="64" rx="7" fill="#F47B20"/>
+    <rect x="238" y="214" width="146" height="58" rx="7" fill="#F47B20"/>
   </g>
+  <g>
+    <polygon points="202.5,404.0 330.3,401.0 345.0,362.7 238.8,372.0" fill="#ffffff"/>
+    <polygon points="330.3,401.0 458.0,398.0 451.3,353.4 345.0,362.7" fill="#eef2f7"/>
+    <polygon points="238.8,372.0 345.0,362.7 365.3,310.0 288.7,328.0" fill="#cbd5e1"/>
+    <polygon points="345.0,362.7 451.3,353.4 442.0,292.0 365.3,310.0" fill="#dce3ec"/>
+    <g stroke="#0b1220" stroke-width="5" stroke-linecap="round" fill="none">
+      <line x1="330.3" y1="401.0" x2="365.3" y2="310.0"/>
+      <line x1="458.0" y1="398.0" x2="442.0" y2="292.0"/>
+      <line x1="202.5" y1="404.0" x2="458.0" y2="398.0"/>
+      <line x1="238.8" y1="372.0" x2="451.3" y2="353.4"/>
+      <line x1="288.7" y1="328.0" x2="442.0" y2="292.0"/>
+    </g>
+  </g>
+  <!--/logo-->
 </svg>
