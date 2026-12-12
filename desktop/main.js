@@ -2,6 +2,7 @@
 const { app, BrowserWindow, ipcMain, desktopCapturer, screen, powerMonitor, dialog, Menu } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const { createToastTimer } = require('./toast-timer');
 
 // Abrir al iniciar Windows: se activa UNA sola vez (primer arranque de la app
 // empaquetada) y se anota en userData. Si después el usuario lo apaga en
@@ -284,11 +285,11 @@ const TOAST_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
 </body></html>`;
 
 let toastWin = null;
-let toastHideTimer = null;
 let lastToast = null; // { dataUrl, timeText } — so a later status update reuses the same image
 let lastShotId = null; // the row the page saved for the shot on screen (Delete targets it)
-let toastHovered = false;
-let toastHideMs = 5000;
+// Auto-hide countdown (see toast-timer.js). Hover pauses it; leaving resumes it.
+const toastTimer = createToastTimer(() => hideToast());
+let toastHoverPoll = null;
 
 function ensureToastWin() {
   if (toastWin && !toastWin.isDestroyed()) return toastWin;
@@ -305,16 +306,37 @@ function ensureToastWin() {
   return toastWin;
 }
 
+function stopToastHoverPoll() { clearInterval(toastHoverPoll); toastHoverPoll = null; }
+
 function hideToast() {
-  clearTimeout(toastHideTimer); toastHideTimer = null;
+  toastTimer.reset(); // forget hover: a hidden window never sends mouseleave
+  stopToastHoverPoll();
   if (toastWin && !toastWin.isDestroyed()) toastWin.hide();
 }
 
 function armToastTimer(ms) {
-  toastHideMs = ms;
-  clearTimeout(toastHideTimer);
-  if (toastHovered) return; // resumes on mouse leave
-  toastHideTimer = setTimeout(hideToast, ms);
+  stopToastHoverPoll();
+  toastTimer.arm(ms); // a new paint always counts down; hover pauses it again
+  // Repainted under a cursor that's already there: no new mouseenter will come.
+  if (cursorOverToast()) pauseToastWhileHovered();
+}
+
+function pauseToastWhileHovered() {
+  toastTimer.pause();
+  // The frameless, non-focusable window doesn't always get mouseleave (e.g.
+  // fast exits, or the window hidden under the cursor), which used to pause the
+  // timer forever. Double-check with the real cursor and resume once it's off.
+  stopToastHoverPoll();
+  toastHoverPoll = setInterval(() => {
+    if (!cursorOverToast()) { stopToastHoverPoll(); toastTimer.resume(); }
+  }, 400);
+}
+
+function cursorOverToast() {
+  if (!toastWin || toastWin.isDestroyed() || !toastWin.isVisible()) return false;
+  const p = screen.getCursorScreenPoint();
+  const b = toastWin.getBounds();
+  return p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
 }
 
 function paintToast(o, hideMs) {
@@ -347,8 +369,9 @@ function showShotToast(dataUrl, timeText, status) {
     : TT('Screenshot captured', 'Captura tomada');
   const icon = status === 'error' ? '⚠' : status === 'queued' ? '💾' : '📸';
   const canDelete = status === 'saved' && !!lastShotId;
-  // With a Delete button the toast stays a bit longer so it can be reached.
-  paintToast({ dataUrl: t.dataUrl, timeText: t.timeText, title, icon, canDelete }, canDelete ? 8000 : 5000);
+  // With a Delete button the toast stays a bit longer (8 s) so it can be reached;
+// without it, 4 s. Either way it hides by itself (hover only pauses it).
+  paintToast({ dataUrl: t.dataUrl, timeText: t.timeText, title, icon, canDelete }, canDelete ? 8000 : 4000);
 }
 
 // Renderer reports the upload outcome so the toast text can update. With
@@ -375,9 +398,11 @@ ipcMain.on('tt:toastDelete', (evt) => {
 });
 ipcMain.on('tt:toastHover', (evt, on) => {
   if (!toastWin || evt.sender !== toastWin.webContents) return;
-  toastHovered = !!on;
-  if (toastHovered) { clearTimeout(toastHideTimer); toastHideTimer = null; }
-  else armToastTimer(Math.min(toastHideMs, 3000));
+  if (on) pauseToastWhileHovered();
+  else {
+    stopToastHoverPoll();
+    toastTimer.resume();
+  }
 });
 
 // Generic text-only floating toast (no image) — reuses the same on-top window as
