@@ -65,6 +65,42 @@ const WINDOW_MS = 10 * 60 * 1000; // fixed 10-minute windows → exactly 6 shots
 const MIN_GAP_MS = 5 * 60 * 1000; // screenshots are never closer than 5 minutes apart
 let currentSessionId = null;
 
+// Idle detection (idle-monitor.js): sampled from powerMonitor.getSystemIdleTime()
+// while a session runs. Events go to the page on 'tt:power' ('idle-start',
+// 'idle-end', 'idle-autostop') with the instant they really happened; per-session
+// idle seconds are also returned by tt:getActivity.
+const { createIdleMonitor } = require('./idle-monitor');
+const idleMon = createIdleMonitor();
+const IDLE_SAMPLE_MS = 5000;
+let idleTimer = null;
+
+function sendPower(evt, at, extra) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tt:power', evt, at, extra || null);
+}
+function forwardIdleEvents(events) {
+  for (const e of events) sendPower(e.type, e.at, e);
+}
+function startIdleSampling() {
+  clearInterval(idleTimer);
+  idleTimer = setInterval(() => {
+    let s = 0;
+    try { s = powerMonitor.getSystemIdleTime(); } catch (e) { return; }
+    forwardIdleEvents(idleMon.sample(s));
+  }, IDLE_SAMPLE_MS);
+}
+function stopIdleSampling() { clearInterval(idleTimer); idleTimer = null; }
+
+// Counters are PER SESSION ROW. The page starts a new row (continuation after
+// sleep, overlap, etc.) by calling tt:start with a new sessionId without tt:stop in
+// between; before, startHook() returned early because the hook was already running,
+// so keystrokes/clicks carried over row to row (2084, 2379, 2388...).
+function resetActivity() {
+  activity.keystrokes = 0;
+  activity.clicks = 0;
+  activity.moves = 0;
+  idleMon.reset();
+}
+
 // per-screenshot segment activity: count distinct seconds with input in the
 // current 10-min segment, to show an Upwork-style activity bar on each shot.
 let segStartMs = 0;
@@ -79,9 +115,6 @@ function markActive() {
 
 function startHook() {
   if (!uIOhook || hookRunning) return;
-  activity.keystrokes = 0;
-  activity.clicks = 0;
-  activity.moves = 0;
   try {
     uIOhook.start();
     hookRunning = true;
@@ -174,8 +207,14 @@ function scheduleNextShot() {
 ipcMain.handle('tt:start', (_evt, opts) => {
   // cadence is fixed at 6/hour (10-min windows) — the interval setting no longer
   // changes it, so the rule can't be misconfigured.
-  currentSessionId = opts?.sessionId || null;
+  const nextId = opts?.sessionId || null;
+  // Same row again (page reload / adopting the live session) keeps its counts;
+  // a different row (or none known) starts from zero.
+  if (!nextId || nextId !== currentSessionId) resetActivity();
+  currentSessionId = nextId;
+  idleMon.configure({ idleLimitMin: opts?.idleLimitMin, autoStopMin: opts?.autoStopMin });
   startHook();
+  startIdleSampling();
   clearTimeout(shotTimer); shotTimer = null;
   lastShotMs = 0; // allow the first shot to happen within the current window
   scheduleNextShot();
@@ -189,11 +228,16 @@ ipcMain.handle('tt:start', (_evt, opts) => {
 ipcMain.handle('tt:stop', () => {
   clearTimeout(shotTimer); shotTimer = null;
   currentSessionId = null;
+  stopIdleSampling();
+  resetActivity();
   stopHook();
   return { ok: true };
 });
 
-ipcMain.handle('tt:getActivity', () => ({ ...activity }));
+ipcMain.handle('tt:getActivity', () => {
+  const st = idleMon.state();
+  return { ...activity, idleSeconds: st.idleSeconds, idle: st.idle, idleSinceMs: st.idleSinceMs };
+});
 
 ipcMain.handle('tt:getVersion', () => app.getVersion());
 
@@ -231,6 +275,7 @@ ipcMain.handle('tt:context', async () => {
   } catch (e) { /* ignore */ }
   let movement = 0;
   try { movement = await screenMovement(); } catch (e) { /* ignore */ }
+  if (movement >= 0.005) idleMon.motion(Date.now()); // meeting/video = working
   return { app, title, movement };
 });
 
@@ -531,7 +576,10 @@ app.whenReady().then(() => {
   // the app recovers from the dead socket/stale token without a restart.
   ['lock-screen', 'suspend', 'resume', 'unlock-screen'].forEach((evt) => {
     powerMonitor.on(evt, () => {
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tt:power', evt);
+      const at = Date.now();
+      sendPower(evt, at);
+      // lock/sleep opens an idle stretch at the lock instant (only while tracking)
+      if (idleTimer && (evt === 'lock-screen' || evt === 'suspend')) forwardIdleEvents(idleMon.lock(at));
     });
   });
 });
