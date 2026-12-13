@@ -65,3 +65,24 @@ test('resume near the end still leaves a short grace period', () => {
   c.tick(1999); assert.strictEqual(hidden, 0);
   c.tick(1); assert.strictEqual(hidden, 1);
 });
+
+test('after Delete under the cursor, the next screenshot toast still auto-hides', () => {
+  const c = fakeClock(); let hidden = 0;
+  const tm = createToastTimer(() => hidden++, c);
+  tm.arm(8000); tm.pause();      // shot toast, mouse on the Delete button
+  tm.arm(10000); tm.pause();     // "Deleting..." repainted under the cursor
+  tm.arm(2500); tm.pause();      // "Screenshot deleted" repainted under the cursor
+  tm.resume();                   // cursor leaves (poll or mouseleave)
+  c.tick(2500); assert.strictEqual(hidden, 1);
+  tm.arm(4000);                  // next screenshot toast
+  c.tick(4000); assert.strictEqual(hidden, 2);
+});
+
+test('toast hidden while still hovered after Delete does not block the next toast', () => {
+  const c = fakeClock(); let hidden = 0;
+  const tm = createToastTimer(() => hidden++, c);
+  tm.arm(2500); tm.pause();      // "Screenshot deleted" with the mouse over it
+  tm.reset();                    // window hidden: no mouseleave will ever arrive
+  tm.arm(8000);
+  c.tick(8000); assert.strictEqual(hidden, 1);
+});
