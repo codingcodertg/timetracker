@@ -20,18 +20,19 @@ contextBridge.exposeInMainWorld('ttDesktop', {
     return () => ipcRenderer.removeListener('tt:shot', listener);
   },
 
-  // current system-wide counters { keystrokes, clicks } since session start
+  // per-session counters { keystrokes, clicks, moves, idleSeconds, idle, idleSinceMs }
   getActivity: () => ipcRenderer.invoke('tt:getActivity'),
 
   // smart-idle context: { app, title, movement } — movement is 0..1 fraction of
   // the screen that changed since the last probe
   getContext: () => ipcRenderer.invoke('tt:context'),
 
-  // fired on OS power events; cb receives the reason
-  // ('lock-screen' | 'suspend' | 'resume' | 'unlock-screen'). Returns an
-  // unsubscribe function.
+  // fired on OS power and idle events; cb(reason, at, detail). reason is
+  // 'lock-screen' | 'suspend' | 'resume' | 'unlock-screen' (at = when it happened)
+  // or 'idle-start' | 'idle-end' | 'idle-autostop' (at = backdated to the last
+  // input; detail = { idleSeconds, idleSince, reason }). Returns an unsubscribe function.
   onPower: (cb) => {
-    const listener = (_evt, reason) => cb(reason);
+    const listener = (_evt, reason, at, detail) => cb(reason, at, detail);
     ipcRenderer.on('tt:power', listener);
     return () => ipcRenderer.removeListener('tt:power', listener);
   },
