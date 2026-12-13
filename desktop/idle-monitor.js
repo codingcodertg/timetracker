@@ -16,7 +16,11 @@
 //    overlaps a synthetic idle stretch never double counts.
 //  - A wall clock that goes backwards never produces negative idle.
 
-const DEFAULT_IDLE_LIMIT_SEC = 5 * 60;
+// Owner decision (2026-12-13): no 5-minute idle deduction. The only rule is the 30-minute
+// total-inactivity stop, so by default the idle stretch is only reported once it reaches
+// 30 min (backdated to the last input) and 'idle-autostop' follows on the same sample.
+// The hub applies it to remote workers only and ignores these events for everyone else.
+const DEFAULT_IDLE_LIMIT_SEC = 30 * 60;
 const DEFAULT_AUTOSTOP_SEC = 30 * 60;
 
 function createIdleMonitor(opts = {}) {

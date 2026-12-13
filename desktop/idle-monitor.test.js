@@ -7,13 +7,13 @@ function clock(start = 1_000_000) { let t = start; return { now: () => t, adv: (
 const MIN = 60;
 
 test('no event while input keeps coming', () => {
-  const c = clock(); const m = createIdleMonitor({ now: c.now });
+  const c = clock(); const m = createIdleMonitor({ now: c.now, idleLimitMin: 5 });
   for (let i = 0; i < 100; i++) { c.adv(5); assert.deepEqual(m.sample(3), []); }
   assert.equal(m.idleSeconds(), 0);
 });
 
 test('idle-start at 5 min, backdated to last input, emitted once', () => {
-  const c = clock(); const m = createIdleMonitor({ now: c.now });
+  const c = clock(); const m = createIdleMonitor({ now: c.now, idleLimitMin: 5 });
   const lastInput = c.now();
   c.adv(4 * MIN + 55); assert.deepEqual(m.sample(4 * MIN + 55), []);
   c.adv(5); const ev = m.sample(5 * MIN);
@@ -25,7 +25,7 @@ test('idle-start at 5 min, backdated to last input, emitted once', () => {
 });
 
 test('resume on input: idle-end with the whole stretch, counted once', () => {
-  const c = clock(); const m = createIdleMonitor({ now: c.now });
+  const c = clock(); const m = createIdleMonitor({ now: c.now, idleLimitMin: 5 });
   const t0 = c.now();
   c.adv(10 * MIN); m.sample(10 * MIN);
   c.adv(5); const ev = m.sample(2); // input 2 s ago
@@ -38,7 +38,7 @@ test('resume on input: idle-end with the whole stretch, counted once', () => {
 });
 
 test('auto-stop at 30 min, only once', () => {
-  const c = clock(); const m = createIdleMonitor({ now: c.now });
+  const c = clock(); const m = createIdleMonitor({ now: c.now, idleLimitMin: 5 });
   c.adv(5 * MIN); m.sample(5 * MIN);
   c.adv(24 * MIN); assert.deepEqual(m.sample(29 * MIN), []);
   c.adv(MIN); const ev = m.sample(30 * MIN);
@@ -48,7 +48,7 @@ test('auto-stop at 30 min, only once', () => {
 });
 
 test('overnight forgotten session: 3.2 h idle all counted, auto-stop fires', () => {
-  const c = clock(); const m = createIdleMonitor({ now: c.now });
+  const c = clock(); const m = createIdleMonitor({ now: c.now, idleLimitMin: 5 });
   const types = [];
   for (let s = 5; s <= 3.2 * 3600; s += 5) { c.adv(5); types.push(...m.sample(s).map((e) => e.type)); }
   assert.deepEqual(types, ['idle-start', 'idle-autostop']);
@@ -60,12 +60,12 @@ test('custom thresholds from settings; 0 falls back to defaults', () => {
   c.adv(2 * MIN); assert.equal(m.sample(2 * MIN)[0].type, 'idle-start');
   c.adv(8 * MIN); assert.equal(m.sample(10 * MIN)[0].type, 'idle-autostop');
   m.configure({ idleLimitMin: 0, autoStopMin: 0 });
-  assert.equal(m.state().idleLimitSec, 300);
+  assert.equal(m.state().idleLimitSec, 1800); // owner 2026-12-13: no 5-min stage by default
   assert.equal(m.state().autoStopSec, 1800);
 });
 
 test('screen motion (meeting/video) keeps it from going idle', () => {
-  const c = clock(); const m = createIdleMonitor({ now: c.now });
+  const c = clock(); const m = createIdleMonitor({ now: c.now, idleLimitMin: 5 });
   for (let i = 0; i < 120; i++) { c.adv(5); m.motion(c.now()); assert.deepEqual(m.sample((i + 1) * 5), []); }
   // motion stops -> idle after 5 more minutes, backdated to the last motion
   const lastMotion = c.now();
@@ -75,7 +75,7 @@ test('screen motion (meeting/video) keeps it from going idle', () => {
 });
 
 test('lock opens a stretch at the lock instant; input after unlock closes it', () => {
-  const c = clock(); const m = createIdleMonitor({ now: c.now });
+  const c = clock(); const m = createIdleMonitor({ now: c.now, idleLimitMin: 5 });
   c.adv(30); const lockAt = c.now();
   const ev = m.lock(lockAt);
   assert.equal(ev[0].type, 'idle-start'); assert.equal(ev[0].reason, 'lock');
@@ -86,7 +86,7 @@ test('lock opens a stretch at the lock instant; input after unlock closes it', (
 });
 
 test('lock during an input-idle stretch does not restart or double count it', () => {
-  const c = clock(); const m = createIdleMonitor({ now: c.now });
+  const c = clock(); const m = createIdleMonitor({ now: c.now, idleLimitMin: 5 });
   const t0 = c.now();
   c.adv(6 * MIN); m.sample(6 * MIN);
   assert.deepEqual(m.lock(c.now()), []);
@@ -97,7 +97,7 @@ test('lock during an input-idle stretch does not restart or double count it', ()
 });
 
 test('clock going backwards never yields negative idle', () => {
-  const c = clock(); const m = createIdleMonitor({ now: c.now });
+  const c = clock(); const m = createIdleMonitor({ now: c.now, idleLimitMin: 5 });
   c.adv(6 * MIN); m.sample(6 * MIN);
   c.set(c.now() - 3600 * 1000); assert.deepEqual(m.sample(6 * MIN + 5), []);
   assert.ok(m.idleSeconds() >= 0);
@@ -107,9 +107,19 @@ test('clock going backwards never yields negative idle', () => {
 });
 
 test('reset clears everything for a new session', () => {
-  const c = clock(); const m = createIdleMonitor({ now: c.now });
+  const c = clock(); const m = createIdleMonitor({ now: c.now, idleLimitMin: 5 });
   c.adv(6 * MIN); m.sample(6 * MIN);
   m.reset();
   assert.equal(m.idleSeconds(), 0);
   assert.equal(m.state().idle, false);
+});
+
+test('default (owner 2026-12-13): nothing before 30 min; at 30 min idle-start backdated + idle-autostop together', () => {
+  const c = clock(); const m = createIdleMonitor({ now: c.now });
+  c.adv(29 * MIN); assert.deepEqual(m.sample(29 * MIN), []);
+  const t0 = 1_000_000;
+  c.adv(1 * MIN);
+  const ev = m.sample(30 * MIN);
+  assert.equal(ev[0].type, 'idle-start'); assert.equal(ev[0].at, t0);
+  assert.equal(ev[1].type, 'idle-autostop'); assert.equal(ev[1].idleSince, t0);
 });
