@@ -38,7 +38,18 @@ for ($i = 0; $i -lt 60 -and -not $log; $i++) {
   Start-Sleep 3
   $log = Get-ChildItem $env:APPDATA -Filter update.log -Recurse -Depth 1 -ErrorAction SilentlyContinue | Where-Object { (Get-Content $_ -Raw) -match "v$([regex]::Escape($version)) start" }
 }
-if (-not $log) { throw "$version did not open by itself after the update" }
+if (-not $log) {
+  "installed now: $((Get-Item $exe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion)"
+  Get-Process | Where-Object { $_.Path -like '*Time*Tracker*' } | Format-Table Id, StartTime, Path -AutoSize | Out-String -Width 200
+  Get-ChildItem $env:APPDATA | ForEach-Object FullName
+  Get-ChildItem $env:APPDATA -Recurse -Depth 1 -Include update.log, update-attempts.json, arranque.json -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_ }
+  Stop-Process -Name 'Time Tracker' -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+  '--- opened by hand:'
+  $env:ELECTRON_ENABLE_LOGGING = '1'
+  $q = Start-Process $exe -PassThru -RedirectStandardOutput (Join-Path $dir 'out.txt') -RedirectStandardError (Join-Path $dir 'err.txt'); Start-Sleep 15
+  "exited: $($q.HasExited) $($q.ExitCode)"; Get-Content (Join-Path $dir 'out.txt'), (Join-Path $dir 'err.txt') | Select-Object -First 40
+  Get-ChildItem $env:APPDATA -Recurse -Depth 1 -Include update.log -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_ }
+  throw "$version did not open by itself after the update" }
 Start-Sleep 15
 "now installed: $((Get-Item $exe).VersionInfo.ProductVersion)"
 Get-Content $log.FullName
