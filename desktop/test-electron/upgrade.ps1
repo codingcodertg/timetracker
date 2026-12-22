@@ -33,6 +33,9 @@ if (-not (Test-Path $exe)) { Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles,
 Start-Process $exe; Start-Sleep 10
 "open copies of 0.0.51: $(@(Get-Process 'Time Tracker' -ErrorAction SilentlyContinue).Count)"
 Start-Process $new '--updated /S --force-run'
+# The app closes itself shortly after launching the installer (updater.js, INSTALLER_GRACE_MS)
+Start-Sleep -Milliseconds 2500
+Get-Process 'Time Tracker' -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | ForEach-Object { "closing the window: $($_.CloseMainWindow())" }
 $log = $null
 for ($i = 0; $i -lt 60 -and -not $log; $i++) {
   Start-Sleep 3

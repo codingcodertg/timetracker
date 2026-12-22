@@ -39,9 +39,6 @@ A new certificate needs two releases: first one signed with the OLD key whose
    npm ci
    npm test
    ```
-3. The active-window module must be there, or the build silently loses the app label:
-   `Test-Path node_modules/get-windows/lib/binding/napi-9-win32-unknown-x64/node-get-windows.node`
-   (if `False`: `npm rebuild get-windows`).
 
 ## 2. Build and sign
 
@@ -115,7 +112,7 @@ gh release edit "v$env:V" -R codingcodertg/timetracker --draft=false --latest
 - On a PC that does **not** trust our certificate
   (`certutil -user -verifystore Root C2BF7ED83904BA267B9706BBECC9193FCD7D65DD` fails there),
   with the previous version installed: open it, let it update, check the version in the title.
-- `%APPDATA%\Time Tracker\update.log` (0.0.52 and later) says what happened: check,
+- `%APPDATA%\desktop\update.log` (0.0.52 and later) says what happened: check,
   download, signature, install.
 - **0.0.52 is the first version that checks signatures.** Before trusting it, publish a
   small 0.0.53 soon after and confirm 0.0.52 -> 0.0.53 on such a PC.
