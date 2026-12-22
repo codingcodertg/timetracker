@@ -22,7 +22,10 @@ node --no-deprecation -e $std
 
 # 3. 0.0.51 installed and open -> this installer, launched the way the updater does
 gh release download v0.0.51 -R codingcodertg/timetracker -p '*.exe' -D $dir --clobber
-Start-Process (Join-Path $dir 'TimeTracker-Setup-0.0.51.exe') '/S /currentuser' -Wait
+$p = Start-Process (Join-Path $dir 'TimeTracker-Setup-0.0.51.exe') '/S /currentuser' -PassThru -Wait
+"0.0.51 installer: exit code $($p.ExitCode), $([int]($p.ExitTime - $p.StartTime).TotalSeconds) s"
+Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -like 'Time Tracker*' | Format-List DisplayName, UninstallString, InstallLocation
+Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs') -ErrorAction SilentlyContinue | ForEach-Object FullName
 $exe = Join-Path $env:LOCALAPPDATA 'Programs\Time Tracker\Time Tracker.exe'
 if (-not (Test-Path $exe)) { Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)} -Filter 'Time Tracker.exe' -Recurse -Depth 4 -ErrorAction SilentlyContinue | ForEach-Object FullName }
 "installed: $((Get-Item $exe).VersionInfo.ProductVersion)"
