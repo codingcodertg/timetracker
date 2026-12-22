@@ -1,0 +1,7 @@
+{
+  "_comentario": "Sale de Partner Center, después de reservar el nombre: la app > Product management > Product identity. No son secretos. displayName tiene que ser igual al nombre reservado. Las variables TT_STORE_* mandan sobre este archivo.",
+  "displayName": "PEGAR_NOMBRE_RESERVADO",
+  "identityName": "PEGAR_PACKAGE_IDENTITY_NAME",
+  "publisher": "CN=PEGAR_PUBLISHER",
+  "publisherDisplayName": "PEGAR_PUBLISHER_DISPLAY_NAME"
+}

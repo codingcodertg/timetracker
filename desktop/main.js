@@ -1,15 +1,44 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, desktopCapturer, screen, powerMonitor, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, screen, powerMonitor, dialog, Menu, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { createToastTimer } = require('./toast-timer');
+const { esTienda, esDesarrollo } = require('./tienda');
+const { estadoClasica, vigilarClasica } = require('./clasica');
+const consentimiento = require('./consentimiento');
+
+// Edición de la Microsoft Store (tienda.js). Las variables TT_* de prueba solo valen en desarrollo:
+//   TT_TIENDA=1             se comporta como la edición de la Store
+//   TT_USERDATA=<carpeta>   otra carpeta de datos (nunca probar con la real)
+//   TT_CLASICA=<estado>     finge el estado de la clásica (ver estadoClasica)
+const DESARROLLO = esDesarrollo({ empaquetada: app.isPackaged });
+const TIENDA = esTienda() || (DESARROLLO && process.env.TT_TIENDA === '1');
+if (DESARROLLO && process.env.TT_USERDATA) app.setPath('userData', path.resolve(process.env.TT_USERDATA));
+
+// La Store usa la MISMA carpeta de datos que la clásica (%APPDATA%\desktop): por eso el inicio de sesión y el tiempo sin
+// enviar siguen ahí al cambiarse. No cambiar el "name" de package.json. Y por eso, y por las horas, nunca las dos a la
+// vez (clasica.js): se mira ANTES de que Chromium abra esa carpeta.
+let bloqueoTienda = null; // null = puede abrir; si no, el porqué
+let otraInstancia = false;
+if (TIENDA) {
+  otraInstancia = !app.requestSingleInstanceLock();
+  if (otraInstancia) app.quit();
+  else {
+    const estado = (DESARROLLO && process.env.TT_CLASICA) || estadoClasica();
+    if (estado !== 'libre') {
+      bloqueoTienda = estado;
+      app.setPath('userData', path.join(app.getPath('temp'), 'timetracker-store-aviso'));
+    }
+  }
+}
 
 // Abrir al iniciar Windows: se activa UNA sola vez (primer arranque de la app
 // empaquetada) y se anota en userData. Si después el usuario lo apaga en
 // Configuración → Aplicaciones → Inicio, no lo volvemos a encender.
 const ARRANQUE = () => path.join(app.getPath('userData'), 'arranque.json');
 function abrirAlIniciarLaPrimeraVez() {
-  if (!app.isPackaged || process.platform !== 'win32') return;
+  // En la Store el arranque lo declara el manifiesto (build/store-extensiones.xml) y se apaga en Configuración.
+  if (TIENDA || !app.isPackaged || process.platform !== 'win32') return;
   try { if (JSON.parse(fs.readFileSync(ARRANQUE(), 'utf8')).decidido) return; } catch { /* primera vez */ }
   try {
     app.setLoginItemSettings({ openAtLogin: true });
@@ -36,9 +65,10 @@ try {
 // Auto-update (packaged builds only). Requires a configured `publish` target in
 // package.json and a matching release; no-ops in dev and if the module/binary
 // is missing.
+// The Store edition never loads it: the Microsoft Store updates the package.
 let autoUpdater = null;
 try {
-  ({ autoUpdater } = require('electron-updater'));
+  if (!TIENDA) ({ autoUpdater } = require('electron-updater'));
 } catch (e) {
   console.error('electron-updater unavailable — auto-update disabled:', e.message);
 }
@@ -485,6 +515,8 @@ ipcMain.handle('tt:checkUpdate', () => {
   if (autoUpdater && app.isPackaged) {
     sendUpdate({ state: 'checking' });
     autoUpdater.checkForUpdates().catch((e) => sendUpdate({ state: 'error', message: e.message }));
+  } else if (TIENDA) {
+    sendUpdate({ state: 'none' });
   } else {
     sendUpdate({ state: 'error', message: 'Updates only work in the installed app (this looks like the dev build).' });
   }
@@ -525,7 +557,7 @@ function createWindow() {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitle('Time Tracker v' + app.getVersion());
   });
 
-  const devUrl = process.env.TT_DEV_URL;
+  const devUrl = TIENDA && !DESARROLLO ? null : process.env.TT_DEV_URL;
   if (devUrl) {
     mainWindow.loadURL(devUrl);
   } else {
@@ -563,7 +595,88 @@ function createWindow() {
   });
 }
 
-app.whenReady().then(() => {
+// ---------------------------------------------------------------------
+// Solo edición de la Store: apartarse de la clásica, consentimiento y menú Privacidad.
+// ---------------------------------------------------------------------
+const CONSENTIMIENTO = () => path.join(app.getPath('userData'), 'consentimiento.json');
+let abiertaTienda = false;   // pasó las comprobaciones y tiene ventana
+let cerrandoTienda = false;  // se está apartando o retiró el consentimiento: window-all-closed no sale por su cuenta
+
+async function avisarClasica(estado) {
+  const detalle = estado === 'desconocido'
+    ? TT('Windows did not let the app check whether the previous Time Tracker is open. To keep your hours correct, this app will not open. Restart the computer and try again; if it keeps happening, tell your manager.',
+      'Windows no dejó comprobar si el Time Tracker anterior está abierto. Para que tus horas queden bien, esta app no va a abrir. Reinicia la computadora y prueba otra vez; si sigue igual, avisa a tu gerente.')
+    : TT('Both apps would record the same hours, so only one can be used on this computer.\n\n1. Stop the clock and close the previous Time Tracker.\n2. Uninstall "Time Tracker" (the one that shows a version number) in Settings > Apps.\n3. Open this app again.\n\nYour sign-in and any time not sent yet stay on this computer.',
+      'Las dos apps registrarían las mismas horas, así que en esta computadora solo se puede usar una.\n\n1. Para el reloj y cierra el Time Tracker anterior.\n2. Desinstala «Time Tracker» (el que lleva número de versión) en Configuración > Aplicaciones.\n3. Abre esta app otra vez.\n\nTu inicio de sesión y el tiempo que falte por enviar se quedan en esta computadora.');
+  const { response } = await dialog.showMessageBox({
+    type: 'warning', noLink: true, title: 'Time Tracker', defaultId: 0, cancelId: 0,
+    message: TT('The previous Time Tracker is still on this computer', 'El Time Tracker anterior sigue en esta computadora'),
+    detail: detalle,
+    buttons: estado === 'desconocido' ? [TT('Close', 'Cerrar')] : [TT('Close', 'Cerrar'), TT('Open Settings > Apps', 'Abrir Configuración > Aplicaciones')],
+  });
+  if (response === 1) await shell.openExternal('ms-settings:appsfeatures').catch(() => {});
+}
+
+// Deja de medir ya y cierra la ventana SIN preguntar. La página guarda su último latido al descargarse (pagehide).
+function cerrarVentanaTienda() {
+  cerrandoTienda = true;
+  allowClose = true;
+  clearTimeout(shotTimer); shotTimer = null;
+  currentSessionId = null;
+  stopIdleSampling();
+  stopHook();
+  return new Promise((listo) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return listo();
+    mainWindow.once('closed', listo);
+    mainWindow.close();
+  });
+}
+
+async function retirarConsentimiento() {
+  await cerrarVentanaTienda();
+  try { consentimiento.retirarConsentimiento(CONSENTIMIENTO()); }
+  catch (e) { dialog.showErrorBox('Time Tracker', TT('Your consent could not be removed: ', 'No se pudo retirar el consentimiento: ') + e.message); }
+  app.quit();
+}
+
+function menuPrivacidad() {
+  const t = consentimiento.textos(app.getLocale());
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: t.menu, submenu: [
+    { label: t.ver, click: () => dialog.showMessageBox(mainWindow, { type: 'info', noLink: true, title: t.titulo, message: t.mensaje, detail: t.detalle, buttons: [t.cerrar] }) },
+    { label: t.politica, click: () => shell.openExternal(consentimiento.POLITICA) },
+    { type: 'separator' },
+    { label: t.retirar, click: () => { retirarConsentimiento(); } },
+  ] }]));
+}
+
+/** true = se puede abrir la ventana. */
+async function prepararTienda() {
+  if (bloqueoTienda) { await avisarClasica(bloqueoTienda); return false; }
+  const si = await consentimiento.pedirConsentimiento({
+    archivo: CONSENTIMIENTO(), locale: app.getLocale(),
+    preguntar: (o) => dialog.showMessageBox(o), abrirPolitica: (u) => shell.openExternal(u),
+  });
+  if (!si) return false;
+  // El cuadro pudo estar abierto un buen rato: se vuelve a mirar antes de abrir.
+  const estado = (DESARROLLO && process.env.TT_CLASICA) || estadoClasica();
+  if (estado !== 'libre') { await avisarClasica(estado); return false; }
+  menuPrivacidad();
+  vigilarClasica(async () => { await cerrarVentanaTienda(); await avisarClasica('corriendo'); app.quit(); });
+  abiertaTienda = true;
+  return true;
+}
+
+if (TIENDA) {
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
+}
+
+app.whenReady().then(async () => {
+  if (otraInstancia) return;
+  if (TIENDA && !(await prepararTienda())) { app.quit(); return; }
   abrirAlIniciarLaPrimeraVez();
   createWindow();
   // check for updates on every launch (packaged app only, not the dev server)
@@ -587,9 +700,11 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   stopHook();
   clearTimeout(shotTimer);
+  if (cerrandoTienda) return; // queda un aviso por enseñar; sale quien la cerró
   if (process.platform !== 'darwin') app.quit();
 });
 
 app.on('activate', () => {
+  if (TIENDA && !abiertaTienda) return;
   if (BrowserWindow.getAllWindows().length === 0) createWindow();
 });

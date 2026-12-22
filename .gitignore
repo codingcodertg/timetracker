@@ -8,3 +8,4 @@ dist/
 .env*
 supabase/.temp/
 web/supabase/
+dist-store/

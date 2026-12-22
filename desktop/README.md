@@ -70,3 +70,34 @@ something else.
   first time — allow them.
 - Supabase keys are no longer baked into this repo's build at all — the
   loaded page is deliveries-app's, using its own env vars.
+
+## Microsoft Store
+
+`npm run dist:store` -> `dist-store/TimeTracker-Store-<versión>.msix` (x64). No cambia el instalador clásico (`npm run build`).
+
+- Configuración: `electron-builder.store.js`. No se firma aquí (lo firma Partner Center) y no se publica nada.
+- **Identidad:** reservar el nombre en Partner Center y copiar a `store-identidad.json` los datos de Product management >
+  Product identity. Mientras digan `PEGAR_`, el paquete solo sirve para probar.
+- **Versión:** la Store no admite un 0 delante y reserva la cuarta parte, así que 0.0.51 sale como 1.0.51.0
+  (`versionDeTienda`). La app sigue diciendo 0.0.51. Cada envío necesita subir `version` en `package.json`.
+- **Arranque con Windows:** `startupTask` en el manifiesto (`build/store-extensiones.xml`), activa tras abrir la app la
+  primera vez; se apaga en Configuración > Aplicaciones > Inicio. La Store no escribe en el registro ni usa electron-updater.
+- **Consentimiento:** antes de abrir se dice qué se registra y se pide un sí (`consentimiento.js`); se retira en el menú
+  Privacidad. Si cambia lo que se registra, cambiar el texto y subir `VERSION`.
+
+### Nunca la clásica y la Store a la vez
+
+Las dos son `source = "desktop"` para la web, así que las dos conducirían la misma sesión. La base impide solapar horas
+(`sessions_no_overlap`) y tener dos sesiones vivas (`sessions_one_live_per_employee`), pero no lo que pasaría al pulsar Stop
+en una: la otra vería su fila cerrada y abriría otra. Por eso la Store (`clasica.js`) no abre si la clásica está instalada o
+corriendo, ni si no puede comprobarlo, y se cierra sola si la clásica aparece después (mira cada 5 s). Esto vale en una misma
+PC y sesión de Windows; no cubre dos computadoras.
+
+Las dos usan la misma carpeta de datos (`%APPDATA%\desktop`, por el `name` de `package.json`: no cambiarlo). El
+desinstalador clásico no la borra, así que el tiempo sin enviar sigue ahí al pasarse a la Store.
+
+### Probar
+
+`npm test` no abre ventanas. Para abrirla en desarrollo hay que usar SIEMPRE otra carpeta de datos y una página local:
+`TT_TIENDA=1 TT_USERDATA=<carpeta> TT_DEV_URL=http://localhost:3000/... npm start`. En la app instalada desde la Store esas
+variables no hacen nada. Abre ventanas y avisos de verdad: no hacerlo en la computadora de alguien que está trabajando.
