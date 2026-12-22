@@ -1,0 +1,4 @@
+
+        <desktop:Extension Category="windows.startupTask" Executable="app\TimeTrackerStore.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="TimeTrackerStartup" Enabled="true" DisplayName="__NOMBRE__" />
+        </desktop:Extension>

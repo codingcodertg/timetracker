@@ -9,7 +9,8 @@
     "dev": "cross-env TT_DEV_URL=http://localhost:3000/timetracker electron .",
     "start": "electron .",
     "build": "electron-builder --win nsis",
-    "test": "node --test toast-timer.test.js idle-monitor.test.js"
+    "dist:store": "electron-builder --win appx --publish never --config electron-builder.store.js",
+    "test": "node --test toast-timer.test.js idle-monitor.test.js tienda.test.js"
   },
   "dependencies": {
     "uiohook-napi": "^1.5.4",
@@ -32,6 +33,9 @@
       "toast-preload.js",
       "toast-timer.js",
       "idle-monitor.js",
+      "tienda.js",
+      "clasica.js",
+      "consentimiento.js",
       "renderer/**/*"
     ],
     "win": {
