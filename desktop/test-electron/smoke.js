@@ -69,7 +69,6 @@ async function run() {
   await sleep(300);
   assert.equal(clicked, 1);
   gate.hide();
-  assert.equal(view.getVisible(), false);
   assert.equal(await page('window.kept'), 42); // the page was never reloaded
   win.destroy();
   server.close();

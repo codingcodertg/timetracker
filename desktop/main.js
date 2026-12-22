@@ -497,7 +497,9 @@ function logUpdate(text) {
 }
 
 function setupAutoUpdate() {
-  const urls = ['https://*.supabase.co/*', 'https://deliveries-app-seven.vercel.app/*', 'https://rtg-hub.vercel.app/*', 'https://ifloor.work/*'];
+  // Only where time, punches and screenshots go: the page also posts reports that do not matter here.
+  const urls = ['https://*.supabase.co/rest/v1/*', 'https://*.supabase.co/storage/v1/*',
+    ...['deliveries-app-seven.vercel.app', 'rtg-hub.vercel.app', 'ifloor.work'].map((h) => 'https://' + h + '/timetracker*')];
   const wr = session.defaultSession.webRequest;
   wr.onBeforeRequest({ urls }, (d, done) => { writes.started(d); done({}); });
   wr.onCompleted({ urls }, (d) => writes.completed(d));
