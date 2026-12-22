@@ -34,7 +34,7 @@ function setup(over = {}) {
     openExternal: (u) => w.opened.push(u),
     spawn: (file, args) => {
       if (w.spawnError) throw new Error(w.spawnError);
-      const c = new EventEmitter(); c.unref = () => {};
+      const c = new EventEmitter(); c.unref = () => {}; c.kill = () => { w.killed = (w.killed || 0) + 1; };
       w.child = c; w.spawned.push([file, args]); return c;
     },
   });
@@ -190,7 +190,19 @@ test('if the app does not close, the person gets it back', async () => {
   const w = setup(); await w.toBlock();
   await w.up.install(); await w.wait(30000);
   assert.equal(w.quits, 1);
+  assert.equal(w.killed, 1); // no installer left waiting behind an open app
   assert.equal(w.screen.mode, 'manual');
+});
+
+test('a clock that starts after the click: the installer is stopped, nothing closes, no failure counted', async () => {
+  const w = setup(); await w.toBlock();
+  await w.up.install();
+  w.tracking = true; w.up.trackingChanged();
+  await w.wait(60000);
+  assert.deepEqual([w.quits, w.killed, w.screen.mode, w.screen.reason], [0, 1, 'notice', 'clock']);
+  assert.equal(w.attempts.inProgress, false);
+  w.tracking = false; w.up.trackingChanged(); await w.wait(CLEAN_MS + 12000);
+  assert.equal(w.screen.mode, 'block');
 });
 
 test('a withdrawn release stops being required', async () => {

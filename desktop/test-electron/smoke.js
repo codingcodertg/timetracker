@@ -68,7 +68,10 @@ async function run() {
   await gatePage('document.getElementById("install").click()');
   await sleep(300);
   assert.equal(clicked, 1);
+  assert.equal(await gatePage('document.visibilityState'), 'visible');
   gate.hide();
+  await sleep(500);
+  assert.equal(await gatePage('document.visibilityState'), 'hidden'); // nothing left over the page
   assert.equal(await page('window.kept'), 42); // the page was never reloaded
   win.destroy();
   server.close();

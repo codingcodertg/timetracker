@@ -65,3 +65,20 @@ $after = @(Get-Process 'Time Tracker').Count
 "processes before/after opening it twice: $before / $after"
 if ((Select-String -Path $log.FullName -Pattern ' start').Count -ne 1) { throw 'a second copy started' }
 Stop-Process -Name 'Time Tracker' -Force
+
+# 5. The new updater, on this PC that does not trust the certificate: it must take a
+#    file signed by us and refuse one that is not. (iFloor's installer stands in for ours;
+#    it is only downloaded, never installed: nobody is signed in here.)
+$feedYml = Join-Path (Split-Path $exe) 'resources\app-update.yml'
+"provider: generic`nurl: http://127.0.0.1:8123`nupdaterCacheDirName: desktop-updater`npublisherName:`n  - RTG Hub (Rodriguez Floor Coverings)" | Set-Content $feedYml
+foreach ($case in @(@('9.0.1', $env:SIGNED, 'v\S+ downloaded 9\.0\.1'), @('9.0.2', $env:UNSIGNED, 'not signed by the application owner'))) {
+  $env:FEED_VERSION = $case[0]; $env:FEED_FILE = $case[1]
+  $feed = Start-Process node 'test-electron/feed.js' -PassThru; Start-Sleep 3
+  Remove-Item $log.FullName; Start-Process $exe
+  for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; if ((Test-Path $log.FullName) -and (Select-String -Path $log.FullName -Pattern $case[2] -Quiet)) { break } }
+  "--- offered $($case[0])"; Get-Content $log.FullName | Select-Object -First 14
+  $good = Select-String -Path $log.FullName -Pattern $case[2] -Quiet
+  if ($case[0] -eq '9.0.2' -and (Select-String -Path $log.FullName -Pattern 'v\S+ downloaded 9\.0\.2' -Quiet)) { $good = $false }
+  Stop-Process -Name 'Time Tracker' -Force; Stop-Process $feed -Force; Start-Sleep 2
+  if (-not $good) { throw "offered $($case[0]): not what was expected" }
+}

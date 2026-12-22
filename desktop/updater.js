@@ -46,8 +46,8 @@ function createUpdater(d) {
     log('start' + (r.failed ? '; installing ' + r.attempts.version + ' did not work (' + r.attempts.failures + ')' : ''));
 
     autoUpdater.autoDownload = true;
-    // Never on quit: the installer kills the app if the person opens it again
-    // meanwhile, and by then a clock could be running.
+    // Never on quit: the installer would still be replacing files when the person opens
+    // the app again, possibly to start the clock.
     autoUpdater.autoInstallOnAppQuit = false;
     autoUpdater.verifyUpdateCodeSignature = d.verifySignature;
     autoUpdater.logger = { info: (m) => log('updater: ' + m), warn: (m) => log('updater warn: ' + m), error: (m) => log('updater error: ' + m), debug() {} };
@@ -107,6 +107,10 @@ function createUpdater(d) {
   }
 
   // --- install ---
+  // Do not leave an installer waiting behind an app that stays open. It has not
+  // touched anything yet: replacing files comes after the app is closed.
+  function stopInstaller(child) { try { child.kill(); } catch (e) { log('could not stop the installer: ' + e.message); } }
+
   function installFailed(version, why, final) {
     installing = false;
     heldVersion = version;
@@ -126,7 +130,8 @@ function createUpdater(d) {
     clearT(evalTimer);
     const { version, file } = ready;
     // Without the marker on disk a failing installer could loop: do not try.
-    if (!d.writeAttempts(policy.registerAttempt(d.readAttempts(), version))) return installFailed(version, 'could not save the attempt', false);
+    const before = d.readAttempts();
+    if (!d.writeAttempts(policy.registerAttempt(before, version))) return installFailed(version, 'could not save the attempt', false);
     paint(r);
     log('installing ' + version);
     // Same arguments as electron-updater's quitAndInstall(true, true), but launched here
@@ -143,9 +148,22 @@ function createUpdater(d) {
     setT(() => {
       if (settled) return;
       settled = true;
+      if (d.isTracking()) {
+        // A clock started in these two seconds: the update waits, and it is not a failure.
+        stopInstaller(child);
+        installing = false; cleanSince = null;
+        d.writeAttempts(before);
+        log('a clock started: ' + version + ' waits');
+        evaluate();
+        return;
+      }
       log('closing to install ' + version);
       d.quit();
-      setT(() => { if (installing) installFailed(version, 'the app did not close', false); }, QUIT_TIMEOUT_MS);
+      setT(() => {
+        if (!installing) return;
+        stopInstaller(child);
+        installFailed(version, 'the app did not close', false);
+      }, QUIT_TIMEOUT_MS);
     }, INSTALLER_GRACE_MS);
   }
 

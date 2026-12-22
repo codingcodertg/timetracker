@@ -10,8 +10,8 @@ const { createWriteWatch } = require('./write-watch');
 const { PROBE_CODE } = require('./page-probe');
 const { verifyUpdateSignature } = require('./update-signature');
 
-// One copy at a time. The installer closes every "Time Tracker.exe" it finds, so a
-// second window with a running clock would be cut while the first one updates.
+// One copy at a time. The installer needs every "Time Tracker.exe" closed (its script
+// ends up closing them itself), and the update rules only see the clock of this copy.
 const isFirstInstance = app.requestSingleInstanceLock();
 if (!isFirstInstance) app.exit(0);
 app.on('second-instance', () => {

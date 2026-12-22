@@ -86,7 +86,8 @@ node -e "const fs=require('fs'),b=fs.readFileSync('dist/TimeTracker-Setup-'+proc
 
 ## 4. Publish
 
-Outside working hours. As a draft first, so that no app sees a half-uploaded release:
+Outside working hours: 0.0.51 and older look for updates when they are opened, so at night
+nobody takes the release before step 5 has proved it. As a draft first, so that no app sees a half-uploaded release:
 
 ```powershell
 git tag "v$env:V"; git push origin "v$env:V"
@@ -107,15 +108,27 @@ And the switch that makes it live:
 gh release edit "v$env:V" -R codingcodertg/timetracker --draft=false --latest
 ```
 
-## 5. Prove it
+## 5. Prove it, the same night
 
-- On a PC that does **not** trust our certificate
-  (`certutil -user -verifystore Root C2BF7ED83904BA267B9706BBECC9193FCD7D65DD` fails there),
-  with the previous version installed: open it, let it update, check the version in the title.
-- `%APPDATA%\desktop\update.log` (0.0.52 and later) says what happened: check,
-  download, signature, install.
-- **0.0.52 is the first version that checks signatures.** Before trusting it, publish a
-  small 0.0.53 soon after and confirm 0.0.52 -> 0.0.53 on such a PC.
+Nobody should run an updater that has never updated itself with the real signature: if it
+were wrong, every PC would have to be fixed by hand.
+
+Before step 4, prepare ONE PC that does **not** trust our certificate
+(`certutil -user -verifystore Root C2BF7ED83904BA267B9706BBECC9193FCD7D65DD` fails there).
+Install on it a signed copy of this same code that calls itself the previous version:
+
+```powershell
+# with CSC_LINK and CSC_KEY_PASSWORD set, as in step 2; here the previous version is 0.0.51
+npx electron-builder --win nsis --publish never -c.extraMetadata.version=0.0.51 -c.directories.output=dist/pilot
+```
+
+After step 4, open it there. With the clock stopped it must show the required-update screen,
+install, open again by itself and say the new version in the title.
+`%APPDATA%\desktop\update.log` (0.0.52 and later) tells every step.
+If it does not work, take the release back (Rollback) before the morning.
+
+An unsigned test build of the same version does not update to the signed one (same number):
+reinstall by hand any PC that had one.
 
 ## What people see
 
@@ -123,8 +136,8 @@ gh release edit "v$env:V" -R codingcodertg/timetracker --draft=false --latest
 only when the app is opened, do not check signatures, and download in the background. The page
 shows "ready" with an install button, which opens the installer wizard; or, if they just
 close the app, it installs silently and they open it again themselves. That old button does
-**not** protect a running clock (the installer closes the app), so tell people to stop
-the clock first.
+**not** look at the clock: it launches the installer first and only then asks about the running
+clock, so tell people to stop the clock first.
 
 **From 0.0.52.** Checks on opening, every 4 h or so, and after waking up. With the clock
 running, on break, or with anything unsent: a small notice. Once everything has been stopped
