@@ -61,6 +61,20 @@ No `web/` build step is needed anymore — the packaged app always loads the
 hosted URL above, same as a dev run does when `TT_DEV_URL` isn't set to
 something else.
 
+This makes an **unsigned test build**. Never publish it: see [RELEASE.md](../RELEASE.md).
+
+## Mandatory update
+
+`updater.js` checks, downloads and installs; `update-policy.js` decides when it may ask;
+`page-probe.js` reads from the page whether the clock is stopped and everything was sent;
+`write-watch.js` follows uploads still in flight; `update-gate.*` draws the notice and the
+screen on top of the page. If the hub changes the timer card (`.timer-big`, `.btn-ok`,
+`.btn-danger`), the punch card or the `tt_*` storage keys, update `page-probe.js`: until
+then the app only shows the notice and never requires the update.
+
+`npm test` runs without opening anything. `npm run test:electron` opens a real window and is
+meant for GitHub Actions.
+
 ## Notes / gotchas
 
 - **uiohook-napi** is a native module. If its prebuilt binary is missing for

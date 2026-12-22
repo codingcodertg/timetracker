@@ -40,28 +40,10 @@ limits — fine for testing, not for production.
 
 ## 3. Desktop auto-update (electron-updater)
 
-The desktop app checks for updates on launch (packaged builds only) via
-`electron-updater`. It's wired in [desktop/main.js](desktop/main.js) and
-configured to publish to GitHub Releases in
-[desktop/package.json](desktop/package.json) (`build.publish`).
-
-1. `build.publish` `owner`/`repo` in `desktop/package.json` already points at
-   this repo (`codingcodertg/timetracker`, updated 2026-08-20 after the
-   GitHub org rename — see the note there if it drifts again).
-2. Create a GitHub token with `repo` scope and export it as `GH_TOKEN`.
-3. Build **and publish** a release:
-   ```powershell
-   cd desktop
-   ..\node_modules\.bin\electron-builder --win nsis --publish always
-   ```
-   No `web/` build step anymore (2026-08-20) — the packaged app loads the
-   hosted deliveries-app route at runtime instead of bundling a local UI
-   build (see `desktop/README.md`). This uploads the installer + `latest.yml`
-   to a GitHub Release. Installed apps pick up the next version automatically.
-   Bump `version` in `desktop/package.json` for each release.
-
-If you don't want auto-update, remove the `publish` block; the updater no-ops
-without it.
+The app updates itself from the GitHub releases of this repo, and the update is mandatory
+once the clock is stopped and everything is sent (0.0.52 and later). Releases are signed and
+published by hand; pushing to `main` no longer publishes anything. Steps, checks and
+rollback: [RELEASE.md](RELEASE.md).
 
 ## 4. App icon
 

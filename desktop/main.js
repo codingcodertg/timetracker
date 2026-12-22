@@ -1,8 +1,25 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, desktopCapturer, screen, powerMonitor, dialog, Menu } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, desktopCapturer, screen, powerMonitor, dialog, Menu, net, session, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const { spawn } = require('node:child_process');
 const { createToastTimer } = require('./toast-timer');
+const { createUpdater } = require('./updater');
+const { createGate } = require('./update-gate');
+const { createWriteWatch } = require('./write-watch');
+const { PROBE_CODE } = require('./page-probe');
+const { verifyUpdateSignature } = require('./update-signature');
+
+// One copy at a time. The installer closes every "Time Tracker.exe" it finds, so a
+// second window with a running clock would be cut while the first one updates.
+const isFirstInstance = app.requestSingleInstanceLock();
+if (!isFirstInstance) app.exit(0);
+app.on('second-instance', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+});
 
 // Abrir al iniciar Windows: se activa UNA sola vez (primer arranque de la app
 // empaquetada) y se anota en userData. Si después el usuario lo apaga en
@@ -218,6 +235,7 @@ ipcMain.handle('tt:start', (_evt, opts) => {
   clearTimeout(shotTimer); shotTimer = null;
   lastShotMs = 0; // allow the first shot to happen within the current window
   scheduleNextShot();
+  updater?.trackingChanged();
   // Confirm to the user that the clock started — a floating on-top toast (same
   // style as the screenshot notice) that shows even if the window is minimized.
   const timeText = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -231,6 +249,7 @@ ipcMain.handle('tt:stop', () => {
   stopIdleSampling();
   resetActivity();
   stopHook();
+  updater?.trackingChanged();
   return { ok: true };
 });
 
@@ -457,44 +476,56 @@ function showInfoToast(title, subtitle, icon) {
 }
 
 // ---------------------------------------------------------------------
-// Auto-update wiring. electron-updater downloads new releases from the GitHub
-// `publish` target; we forward its progress to the renderer so the app can show
-// an in-app "update available → downloading → restart to install" banner. The
-// last state is cached so the renderer can query it on mount (avoids a race
-// where an event fires before the UI subscribes).
+// Mandatory auto-update (updater.js; the rules are in update-policy.js). The hosted
+// page has its own update banner with an install button that knows nothing about the
+// clock: it is told 'idle' so it draws nothing, and tt:installUpdate goes through the
+// same rules as our own button.
 // ---------------------------------------------------------------------
-let lastUpdate = { state: 'idle' };
-function sendUpdate(u) {
-  lastUpdate = u;
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tt:update', u);
+let updater = null; // stays null in dev and if electron-updater is missing
+const writes = createWriteWatch();
+const gate = createGate({ WebContentsView, getWindow: () => mainWindow });
+
+const ATTEMPTS = () => path.join(app.getPath('userData'), 'update-attempts.json');
+function readAttempts() { try { return JSON.parse(fs.readFileSync(ATTEMPTS(), 'utf8')); } catch { return null; } }
+function writeAttempts(a) { try { fs.writeFileSync(ATTEMPTS(), JSON.stringify(a)); return true; } catch { return false; } }
+function logUpdate(text) {
+  try {
+    const f = path.join(app.getPath('userData'), 'update.log');
+    if (fs.existsSync(f) && fs.statSync(f).size > 200000) fs.unlinkSync(f);
+    fs.appendFileSync(f, new Date().toISOString() + ' v' + app.getVersion() + ' ' + text + '\n');
+  } catch { /* the log never breaks the app */ }
 }
+
 function setupAutoUpdate() {
-  if (!autoUpdater) return;
-  autoUpdater.autoDownload = true;          // fetch the update as soon as it's found
-  autoUpdater.autoInstallOnAppQuit = true;  // also install on a normal quit
-  autoUpdater.on('checking-for-update', () => sendUpdate({ state: 'checking' }));
-  autoUpdater.on('update-available', (info) => sendUpdate({ state: 'downloading', version: info.version, percent: 0 }));
-  autoUpdater.on('update-not-available', () => sendUpdate({ state: 'none' }));
-  autoUpdater.on('download-progress', (p) => sendUpdate({ state: 'downloading', version: lastUpdate.version, percent: Math.round(p.percent || 0) }));
-  autoUpdater.on('update-downloaded', (info) => sendUpdate({ state: 'ready', version: info.version }));
-  autoUpdater.on('error', (e) => sendUpdate({ state: 'error', message: (e && e.message) || String(e) }));
+  const urls = ['https://*.supabase.co/*', 'https://deliveries-app-seven.vercel.app/*', 'https://rtg-hub.vercel.app/*', 'https://ifloor.work/*'];
+  const wr = session.defaultSession.webRequest;
+  wr.onBeforeRequest({ urls }, (d, done) => { writes.started(d); done({}); });
+  wr.onCompleted({ urls }, (d) => writes.completed(d));
+  wr.onErrorOccurred({ urls }, (d) => writes.failed(d));
+
+  updater = createUpdater({
+    autoUpdater, gate, writes, readAttempts, writeAttempts, spawn,
+    currentVersion: app.getVersion(),
+    verifySignature: verifyUpdateSignature,
+    isOnline: () => net.isOnline(),
+    isTracking: () => !!currentSessionId,
+    probePage: () => {
+      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isLoadingMainFrame()) return null;
+      return mainWindow.webContents.executeJavaScriptInIsolatedWorld(1001, [{ code: PROBE_CODE }]);
+    },
+    locale: () => app.getLocale(),
+    quit: () => app.quit(),
+    openExternal: (url) => { shell.openExternal(url).catch(() => {}); },
+    log: logUpdate,
+  });
+  ipcMain.on('tt:gateInstall', (e) => { if (gate.owns(e.sender)) updater.install(); });
+  ipcMain.on('tt:gateDownload', (e) => { if (gate.owns(e.sender)) updater.downloadManually(); });
+  ipcMain.on('tt:gateDismiss', (e) => { if (gate.owns(e.sender)) updater.dismiss(); });
+  updater.start();
 }
-ipcMain.handle('tt:getUpdateState', () => lastUpdate);
-ipcMain.handle('tt:checkUpdate', () => {
-  // Always give immediate visible feedback, even when we can't really check.
-  if (autoUpdater && app.isPackaged) {
-    sendUpdate({ state: 'checking' });
-    autoUpdater.checkForUpdates().catch((e) => sendUpdate({ state: 'error', message: e.message }));
-  } else {
-    sendUpdate({ state: 'error', message: 'Updates only work in the installed app (this looks like the dev build).' });
-  }
-  return true;
-});
-ipcMain.handle('tt:installUpdate', () => {
-  // give the IPC reply a tick to flush before the app quits to install
-  if (autoUpdater) setImmediate(() => autoUpdater.quitAndInstall());
-  return true;
-});
+ipcMain.handle('tt:getUpdateState', () => ({ state: 'idle' }));
+ipcMain.handle('tt:checkUpdate', () => { updater?.check('page'); return true; });
+ipcMain.handle('tt:installUpdate', () => { updater?.install(); return true; });
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -524,6 +555,8 @@ function createWindow() {
     e.preventDefault();
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTitle('Time Tracker v' + app.getVersion());
   });
+
+  mainWindow.webContents.on('did-navigate', () => { writes.pageLoaded(); updater?.trackingChanged(); });
 
   const devUrl = process.env.TT_DEV_URL;
   if (devUrl) {
@@ -564,12 +597,12 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (!isFirstInstance) return;
   abrirAlIniciarLaPrimeraVez();
   createWindow();
-  // check for updates on every launch (packaged app only, not the dev server)
+  // check for updates on launch and every few hours (packaged app only, not the dev server)
   if (autoUpdater && !process.env.TT_DEV_URL && app.isPackaged) {
     setupAutoUpdate();
-    autoUpdater.checkForUpdates().catch((e) => console.error('update check failed:', e.message));
   }
   // Power events → renderer. On lock/sleep the renderer stops the timer (no
   // point counting while away). On resume/unlock it reconnects to Supabase so
@@ -578,6 +611,7 @@ app.whenReady().then(() => {
     powerMonitor.on(evt, () => {
       const at = Date.now();
       sendPower(evt, at);
+      if (evt === 'resume') updater?.resumed();
       // lock/sleep opens an idle stretch at the lock instant (only while tracking)
       if (idleTimer && (evt === 'lock-screen' || evt === 'suspend')) forwardIdleEvents(idleMon.lock(at));
     });

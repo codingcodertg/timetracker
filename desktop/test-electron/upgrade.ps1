@@ -1,0 +1,49 @@
+# GitHub Actions only: installs and runs the app. Never run this on a work computer.
+$ErrorActionPreference = 'Stop'
+if (-not $env:GITHUB_ACTIONS) { throw 'Only for GitHub Actions' }
+$dir = Join-Path $env:RUNNER_TEMP 'tt'; New-Item -ItemType Directory -Force $dir | Out-Null
+$version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+$new = (Get-Item "dist/TimeTracker-Setup-$version.exe").FullName
+
+# 1. The configuration that ends up INSIDE the app
+$yml = Get-Content dist/win-unpacked/resources/app-update.yml -Raw
+$yml
+if ($yml -notmatch 'publisherName') { throw 'app-update.yml has no publisherName: updates would not be checked' }
+
+# 2. The signature check on a PC that does NOT trust our certificate (this one). iFloor's
+#    public installer carries the same signature Time Tracker releases will.
+gh release download -R codingcodertg/DELIVERY-APP -p RTG-Hub-Setup.exe -D $dir --clobber
+$env:SIGNED = Join-Path $dir 'RTG-Hub-Setup.exe'; $env:UNSIGNED = $new
+"Windows says: $((Get-AuthenticodeSignature -LiteralPath $env:SIGNED).Status)"
+node -e "const {verifyUpdateSignature:v}=require('./update-signature');(async()=>{const s=await v([],process.env.SIGNED),u=await v([],process.env.UNSIGNED);console.log('signed:',s??'ACCEPTED','| unsigned:',u);process.exit(s===null&&u!==null?0:1)})()"
+if ($LASTEXITCODE) { throw 'signature check' }
+$std = "const {verifySignature:v}=require('electron-updater/out/windowsExecutableCodeSignatureVerifier');v(['RTG Hub (Rodriguez Floor Coverings)'],process.env.SIGNED,{info(){},warn(){}}).then(r=>console.log('electron-updater default check:',r===null?'accepted':'REFUSED'))"
+node --no-deprecation -e $std
+
+# 3. 0.0.51 installed and open -> this installer, launched the way the updater does
+gh release download v0.0.51 -R codingcodertg/timetracker -p '*.exe' -D $dir --clobber
+Start-Process (Join-Path $dir 'TimeTracker-Setup-0.0.51.exe') '/S' -Wait
+$exe = Join-Path $env:LOCALAPPDATA 'Programs\Time Tracker\Time Tracker.exe'
+"installed: $((Get-Item $exe).VersionInfo.ProductVersion)"
+"0.0.51 app-update.yml:"; Get-Content (Join-Path (Split-Path $exe) 'resources\app-update.yml')
+Start-Process $exe; Start-Sleep 10
+"open copies of 0.0.51: $(@(Get-Process 'Time Tracker' -ErrorAction SilentlyContinue).Count)"
+Start-Process $new '--updated /S --force-run'
+$log = $null
+for ($i = 0; $i -lt 60 -and -not $log; $i++) {
+  Start-Sleep 3
+  $log = Get-ChildItem $env:APPDATA -Filter update.log -Recurse -Depth 1 -ErrorAction SilentlyContinue | Where-Object { (Get-Content $_ -Raw) -match "v$([regex]::Escape($version)) start" }
+}
+if (-not $log) { throw "$version did not open by itself after the update" }
+Start-Sleep 15
+"now installed: $((Get-Item $exe).VersionInfo.ProductVersion)"
+Get-Content $log.FullName
+if ((Get-Item $exe).VersionInfo.ProductVersion -notlike "$version*") { throw 'not updated' }
+
+# 4. A second copy must close by itself (single instance)
+$before = @(Get-Process 'Time Tracker').Count
+Start-Process $exe; Start-Sleep 8
+$after = @(Get-Process 'Time Tracker').Count
+"processes before/after opening it twice: $before / $after"
+if ((Select-String -Path $log.FullName -Pattern ' start').Count -ne 1) { throw 'a second copy started' }
+Stop-Process -Name 'Time Tracker' -Force

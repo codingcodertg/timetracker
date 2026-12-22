@@ -1,39 +1,42 @@
-name: Release desktop app
+name: Test build of the desktop app (unsigned)
 
+# This used to publish a release on every push to main that touched the version.
+# It must not any more: releases are signed, and the signing key is not here. An
+# unsigned release would still reach 0.0.51 and be refused by 0.0.52 and later.
+# How to release: RELEASE.md.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
+  pull_request:
     paths:
-      - 'web/src/lib/version.js'
-      - 'desktop/package.json'
+      - 'desktop/**'
+      - '.github/workflows/release.yml'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
     steps:
-      - name: Stop Defender from deleting the build tools
-        shell: powershell
-        run: |
-          try {
-            Set-MpPreference -DisableRealtimeMonitoring $true
-            Add-MpPreference -ExclusionPath "${{ github.workspace }}"
-            Add-MpPreference -ExclusionProcess "7za.exe"
-            Add-MpPreference -ExclusionProcess "app-builder.exe"
-          } catch { Write-Host "Defender tweak skipped: $_" }
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - run: npm install
-      - run: npm run build --prefix web
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - name: Update screen and page check in a real Electron window
+        run: npm run test:electron
+      - run: npx electron-builder --win nsis --publish never
+      - name: Update an installed 0.0.51 with this installer
+        shell: pwsh
         env:
-          VITE_SUPABASE_URL: https://qklsxhzmbnglgzufdbmz.supabase.co
-          VITE_SUPABASE_ANON_KEY: eyJhbGci••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
-      - run: npx electron-builder --win nsis --publish always
-        working-directory: desktop
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: ./test-electron/upgrade.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-unsigned-test-build
+          path: desktop/dist/TimeTracker-Setup-*.exe
+          retention-days: 7
