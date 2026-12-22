@@ -22,8 +22,9 @@ node --no-deprecation -e $std
 
 # 3. 0.0.51 installed and open -> this installer, launched the way the updater does
 gh release download v0.0.51 -R codingcodertg/timetracker -p '*.exe' -D $dir --clobber
-Start-Process (Join-Path $dir 'TimeTracker-Setup-0.0.51.exe') '/S' -Wait
+Start-Process (Join-Path $dir 'TimeTracker-Setup-0.0.51.exe') '/S /currentuser' -Wait
 $exe = Join-Path $env:LOCALAPPDATA 'Programs\Time Tracker\Time Tracker.exe'
+if (-not (Test-Path $exe)) { Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)} -Filter 'Time Tracker.exe' -Recurse -Depth 4 -ErrorAction SilentlyContinue | ForEach-Object FullName }
 "installed: $((Get-Item $exe).VersionInfo.ProductVersion)"
 "0.0.51 app-update.yml:"; Get-Content (Join-Path (Split-Path $exe) 'resources\app-update.yml')
 Start-Process $exe; Start-Sleep 10
