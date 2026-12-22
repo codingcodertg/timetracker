@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Update</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden;color:#e7ecf7;
+    font-family:'Segoe UI',system-ui,sans-serif;-webkit-user-select:none;user-select:none;cursor:default}
+  [hidden]{display:none!important}
+  button{font:inherit;cursor:pointer}
+  button:focus-visible{outline:3px solid #9cc2ff;outline-offset:3px}
+  #block{outline:0;height:100%;display:flex;align-items:center;justify-content:center;padding:24px;background:#0f1420}
+  .panel{width:100%;max-width:520px}
+  .app{font-size:14px;font-weight:600;color:#93a0bd;margin-bottom:20px}
+  h1{font-size:34px;line-height:1.15;margin:0;font-weight:700;letter-spacing:-.01em;text-wrap:balance}
+  h1 span{display:block;font-size:20px;font-weight:600;color:#b9c4dc;margin-top:6px;letter-spacing:0}
+  p{font-size:16px;line-height:1.5;margin:20px 0 0}
+  p.second{font-size:14px;color:#a3afca;margin-top:10px}
+  #install{margin-top:28px;width:100%;min-height:54px;padding:10px 20px;border:0;border-radius:10px;
+    background:#2fbf7f;color:#06180f;font-size:17px;font-weight:700}
+  #install:hover{background:#45d393}
+  #install small{display:block;font-size:13px;font-weight:600}
+  #install[disabled]{background:#2a3556;color:#c3cde4;cursor:default}
+  #notice{height:100%;display:flex;align-items:center;gap:12px;padding:0 12px 0 16px;background:#171e2e;
+    border:1px solid #3a4a75;border-radius:10px;font-size:13px;line-height:1.3}
+  #noticeText{flex:1}
+  #download{border:0;border-radius:7px;background:#2fbf7f;color:#06180f;font-weight:700;padding:7px 12px;white-space:nowrap}
+  #dismiss{border:0;background:transparent;color:#a3afca;font-size:16px;width:30px;height:30px;border-radius:6px}
+  #dismiss:hover{background:#2a3556;color:#fff}
+</style></head><body>
+<main id="block" tabindex="-1" role="alertdialog" aria-modal="true" aria-labelledby="title" aria-describedby="body" hidden>
+  <div class="panel">
+    <div class="app" id="app"></div>
+    <h1 id="title"></h1>
+    <p id="body"></p>
+    <p class="second" id="second"></p>
+    <button id="install" type="button"></button>
+  </div>
+</main>
+<div id="notice" role="status" hidden>
+  <div id="noticeText"></div>
+  <button id="download" type="button" hidden></button>
+  <button id="dismiss" type="button" hidden>✕</button>
+</div>
+<script>
+  var T = {
+    es: {
+      title: 'Hay una actualización',
+      body: 'Para seguir usando Time Tracker, instala la versión nueva. Tu reloj está parado y tu tiempo ya se envió. La app se cierra y se vuelve a abrir sola.',
+      install: 'Actualizar y reiniciar', installing: 'Instalando… la app se va a cerrar',
+      clock: 'Hay una actualización lista. Se instala cuando pares el reloj; sigue trabajando.',
+      sending: 'Hay una actualización lista. Antes se termina de enviar tu tiempo y tus capturas.',
+      unknown: 'Hay una actualización lista. Se instala con el reloj parado y todo enviado.',
+      manual: function (v) { return 'No se pudo instalar la versión ' + v + '. Puedes seguir trabajando. Para el reloj antes de instalarla a mano.'; },
+      download: 'Descargar', dismiss: 'Cerrar aviso'
+    },
+    en: {
+      title: 'Update required',
+      body: 'To keep using Time Tracker, install the new version. Your clock is stopped and your time has been sent. The app closes and opens again by itself.',
+      install: 'Update and restart', installing: 'Installing… the app is about to close',
+      clock: 'An update is ready. It installs after you stop the clock; keep working.',
+      sending: 'An update is ready. Your time and screenshots finish sending first.',
+      unknown: 'An update is ready. It installs once the clock is stopped and everything is sent.',
+      manual: function (v) { return 'Version ' + v + ' could not be installed. You can keep working. Stop the clock before installing it by hand.'; },
+      download: 'Download', dismiss: 'Close notice'
+    }
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  function two(el, first, tag, second) {
+    el.textContent = first;
+    var s = document.createElement(tag); s.textContent = second; el.appendChild(s);
+  }
+  // s: { mode: 'notice'|'manual'|'block', reason, version, installing, lang: 'es'|'en' }
+  function render(s) {
+    var a = T[s.lang] || T.en, b = s.lang === 'es' ? T.en : T.es;
+    document.documentElement.lang = s.lang;
+    $('block').hidden = s.mode !== 'block';
+    $('notice').hidden = s.mode === 'block';
+    if (s.mode === 'block') {
+      $('app').textContent = 'Time Tracker ' + s.version;
+      two($('title'), a.title, 'span', b.title);
+      $('body').textContent = a.body;
+      $('second').textContent = b.body;
+      var btn = $('install');
+      btn.disabled = !!s.installing;
+      two(btn, s.installing ? a.installing : a.install, 'small', s.installing ? b.installing : b.install);
+      // Focus the screen, not the button: somebody typing must not install by accident.
+      $('block').focus();
+      return;
+    }
+    var manual = s.mode === 'manual';
+    $('noticeText').textContent = manual ? a.manual(s.version) : (a[s.reason] || a.unknown);
+    $('download').textContent = a.download;
+    $('dismiss').title = a.dismiss; $('dismiss').setAttribute('aria-label', a.dismiss);
+    $('download').hidden = $('dismiss').hidden = !manual;
+  }
+  $('install').onclick = function () { if (window.ttGate) ttGate.install(); };
+  $('download').onclick = function () { if (window.ttGate) ttGate.download(); };
+  $('dismiss').onclick = function () { if (window.ttGate) ttGate.dismiss(); };
+  if (window.ttGate) ttGate.onState(render);
+</script>
+</body></html>

@@ -1,7 +1,7 @@
 {
   "name": "desktop",
   "private": true,
-  "version": "0.0.51",
+  "version": "0.0.52",
   "description": "Time Tracker desktop app (Electron, Windows)",
   "author": "RDZ Tile Group",
   "main": "main.js",
@@ -9,7 +9,8 @@
     "dev": "cross-env TT_DEV_URL=http://localhost:3000/timetracker electron .",
     "start": "electron .",
     "build": "electron-builder --win nsis",
-    "test": "node --test toast-timer.test.js idle-monitor.test.js"
+    "test": "node --test toast-timer.test.js idle-monitor.test.js update-policy.test.js updater.test.js write-watch.test.js update-signature.test.js packaging.test.js",
+    "test:electron": "electron test-electron/smoke.js"
   },
   "dependencies": {
     "uiohook-napi": "^1.5.4",
@@ -32,11 +33,21 @@
       "toast-preload.js",
       "toast-timer.js",
       "idle-monitor.js",
+      "updater.js",
+      "update-policy.js",
+      "update-signature.js",
+      "update-gate.js",
+      "update-gate.html",
+      "update-gate-preload.js",
+      "page-probe.js",
+      "write-watch.js",
       "renderer/**/*"
     ],
     "win": {
       "target": ["nsis"],
-      "icon": "build/icon.ico"
+      "icon": "build/icon.ico",
+      "signingHashAlgorithms": ["sha256"],
+      "publisherName": ["RTG Hub (Rodriguez Floor Coverings)"]
     },
     "publish": [
       { "provider": "github", "owner": "codingcodertg", "repo": "timetracker", "releaseType": "release" }
